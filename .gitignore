@@ -1,0 +1,29 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyTorch models
+*.pt
+*.pth
+
+# Virtual Environments
+venv/
+env/
+.env
+
+# output videos
+output/
+*.mp4
+*.avi
+
+# Gradio cache
+flagged/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Any random config
+.idea/
+.vscode/

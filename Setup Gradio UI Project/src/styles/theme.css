@@ -1,0 +1,130 @@
+@custom-variant dark (&:is(.dark *));
+
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap');
+
+:root {
+  --font-size: 16px;
+  
+  /* Flat Design Color Palette */
+  --background: #ffffff;
+  --foreground: #111827;
+  --card: #ffffff;
+  --card-foreground: #111827;
+  --popover: #ffffff;
+  --popover-foreground: #111827;
+  
+  --primary: #3B82F6;
+  --primary-foreground: #ffffff;
+  
+  --secondary: #10B981;
+  --secondary-foreground: #ffffff;
+  
+  --accent: #F59E0B;
+  --accent-foreground: #ffffff;
+  
+  --muted: #F3F4F6;
+  --muted-foreground: #6B7280;
+  
+  --destructive: #EF4444;
+  --destructive-foreground: #ffffff;
+  
+  --border: #E5E7EB;
+  --input: #E5E7EB;
+  --input-background: #F3F4F6;
+  --switch-background: #E5E7EB;
+  
+  --ring: #3B82F6;
+  
+  --radius: 6px;
+  --shadow: none; /* NO SHADOWS ALLOWED */
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --font-weight-extrabold: 800;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-input-background: var(--input-background);
+  --color-switch-background: var(--switch-background);
+  --color-ring: var(--ring);
+
+  --radius-sm: var(--radius);
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius);
+  --radius-xl: var(--radius);
+
+  --font-sans: 'Outfit', sans-serif;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    box-shadow: none !important; /* Flat design absolutely forbids drop shadows */
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    @apply font-extrabold tracking-tight;
+  }
+
+  h1 {
+    font-size: var(--text-2xl);
+    line-height: 1.2;
+  }
+
+  h2 {
+    font-size: var(--text-xl);
+    line-height: 1.2;
+  }
+
+  h3 {
+    font-size: var(--text-lg);
+    line-height: 1.3;
+  }
+
+  h4 {
+    font-size: var(--text-base);
+    line-height: 1.4;
+  }
+
+  label {
+    @apply font-medium uppercase tracking-wider text-sm;
+  }
+
+  button {
+    @apply font-semibold;
+  }
+
+  input, textarea {
+    @apply font-normal;
+  }
+}

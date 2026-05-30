@@ -1,0 +1,12 @@
+ultralytics>=8.2.0
+supervision>=0.21.0,<0.28.0
+gradio>=4.0.0
+opencv-python>=4.8.0
+torch>=2.0.0
+transformers>=4.40.0
+Pillow>=10.0.0
+numpy>=1.24.0
+einops
+timm
+easyocr>=1.7.0
+matplotlib>=3.7.0

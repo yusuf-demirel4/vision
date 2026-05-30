@@ -1,0 +1,25 @@
+# BoT-SORT tracker configuration — tuned for basketball tracking.
+#
+# Key differences from ByteTrack:
+#   - Global Motion Compensation (GMC) handles camera panning
+#   - ReID appearance features for stable identity across occlusions
+#   - Increased track_buffer for sports-length occlusions
+
+tracker_type: botsort
+
+# ── Association thresholds ────────────────────────────────────
+track_high_thresh: 0.25      # first-stage match threshold
+track_low_thresh: 0.1        # second-stage for low-score detections
+new_track_thresh: 0.25       # min confidence to start a new track
+track_buffer: 60             # frames to keep lost tracks (doubled for sports)
+match_thresh: 0.8            # IoU/cost similarity threshold
+fuse_score: true             # fuse detection score with motion/IoU
+
+# ── BoT-SORT specifics ───────────────────────────────────────
+gmc_method: sparseOptFlow    # global motion compensation for camera movement
+
+# ── ReID (appearance features) ────────────────────────────────
+proximity_thresh: 0.5        # min IoU to consider tracks for ReID
+appearance_thresh: 0.25      # min appearance similarity (cosine) for ReID
+with_reid: true              # ENABLED — critical for ID stability
+model: auto                  # use YOLO's internal feature maps (no extra model)
