@@ -1,4 +1,4 @@
-# 🏀 Vision--
+# Vision--
 
 > **Single-player tracking pipeline** that fuses YOLO detection, BoT-SORT multi-object tracking, ReID appearance embeddings, jersey number OCR, and full-body pose estimation into a real-time annotated video analysis tool — served through a Gradio web interface.
 
