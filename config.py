@@ -73,6 +73,13 @@ CONFIDENCE_RECOVERY_INTERVAL = 10     # N consecutive low frames → trigger ReI
 REID_SIMILARITY_THRESHOLD = 0.6       # minimum cosine similarity for ReID match
 REID_EMBEDDING_UPDATE_RATE = 0.1      # EMA blend factor for reference update
 
+# Confidence tier thresholds
+CONFIDENCE_TIER_STABLE = 0.60         # ≥ this → STABLE (reliable tracking)
+CONFIDENCE_TIER_WARNING = 0.40        # ≥ this → WARNING (may be drifting)
+CONFIDENCE_TIER_CRITICAL = 0.20       # ≥ this → CRITICAL (likely wrong)
+                                      # <  CRITICAL → LOST
+CONFIDENCE_EMA_ALPHA = 0.30           # EMA smoothing (0→1, higher = more responsive)
+
 # ---------------------------------------------------------------------------
 # Visualization
 # ---------------------------------------------------------------------------

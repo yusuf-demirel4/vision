@@ -129,8 +129,9 @@ def test_reid_embedding():
 
 
 def test_confidence_scorer():
-    """Verify confidence scoring produces valid composite scores."""
+    """Verify confidence scoring with all 5 signals, smoothing, and tiers."""
     import supervision as sv
+    from core.confidence_scorer import ConfidenceLevel
 
     scorer = ConfidenceScorer()
 
@@ -139,9 +140,10 @@ def test_confidence_scorer():
     ref_embedding /= np.linalg.norm(ref_embedding)
     scorer.set_reference(jersey_number="23", reid_embedding=ref_embedding)
 
-    # Simulate some frames
-    for i in range(20):
-        xyxy = np.array([[100, 100, 200, 300]], dtype=np.float32)
+    # Simulate 30 frames with a moving bbox (tests bbox stability + track age)
+    for i in range(30):
+        x1 = 100 + i * 2  # smooth motion → high bbox stability
+        xyxy = np.array([[x1, 100, x1 + 100, 300]], dtype=np.float32)
         dets = sv.Detections(
             xyxy=xyxy,
             confidence=np.array([0.8]),
@@ -152,15 +154,53 @@ def test_confidence_scorer():
             detections=dets,
             target_id=1,
             current_jersey="23",
-            current_embedding=ref_embedding + np.random.randn(128).astype(np.float32) * 0.1,
+            current_embedding=ref_embedding + np.random.randn(128).astype(np.float32) * 0.05,
         )
-        assert 0.0 <= score.composite <= 1.0
+        assert 0.0 <= score.composite <= 1.0, f"Composite out of range: {score.composite}"
+        assert score.target_visible, f"Target should be visible at frame {i}"
+        # After a few frames, track_age should be building
+        if i >= 10:
+            assert score.track_age > 0.2, f"Track age too low at frame {i}: {score.track_age}"
+        # Bbox stability should be high for smooth motion
+        if i >= 2:
+            assert score.bbox_stability > 0.5, f"Bbox stability too low: {score.bbox_stability}"
 
+    # Verify EMA smoothing: composite should differ from composite_raw
+    last = scorer.history[-1]
+    assert last.composite != last.composite_raw or len(scorer.history) == 1, \
+        "Smoothing should produce different raw vs smoothed values"
+
+    # Verify tier classification
+    assert last.level in (ConfidenceLevel.STABLE, ConfidenceLevel.WARNING), \
+        f"With good signals, level should be STABLE/WARNING, got {last.level}"
+
+    # Verify summary
     summary = scorer.get_summary()
-    assert summary["frames_scored"] == 20
-    assert summary["frames_target_visible"] == 20
+    assert summary["frames_scored"] == 30
+    assert summary["frames_target_visible"] == 30
     assert summary["mean_confidence"] > 0
-    print(f"✅ ConfidenceScorer: mean={summary['mean_confidence']:.3f}")
+    assert "tier_distribution" in summary
+    assert "pct_stable" in summary
+    assert "avg_bbox_stability" in summary
+    assert "avg_track_age" in summary
+    print(f"✅ ConfidenceScorer: mean={summary['mean_confidence']:.3f}, "
+          f"stable={summary['pct_stable']}%, "
+          f"bbox_stab={summary['avg_bbox_stability']:.3f}, "
+          f"track_age={summary['avg_track_age']:.3f}")
+
+    # --- Test target-lost scenario ---
+    scorer2 = ConfidenceScorer()
+    for i in range(15):
+        # Empty detections → target lost
+        dets = sv.Detections.empty()
+        score = scorer2.score(frame_idx=i, detections=dets, target_id=1)
+        assert not score.target_visible
+        assert score.level == ConfidenceLevel.LOST
+
+    assert scorer2.needs_recovery(), "Should trigger recovery after 15 lost frames"
+    scorer2.reset_recovery_counter()
+    assert not scorer2.needs_recovery(), "Counter should be reset"
+    print("✅ ConfidenceScorer: target-lost + recovery trigger verified")
 
 
 def test_reid_recovery():

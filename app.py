@@ -31,13 +31,13 @@ from core.video_io import (
     get_video_info,
     write_video,
 )
-from core.detector import YOLODetector
 from core.detector_tracker import YOLODetectorTracker
 from core.target_locker import TargetLocker
 from core.visualizer import Visualizer
 from core.stats import StatsCollector
 from core.confidence_scorer import ConfidenceScorer
 from core.reid_recovery import ReIDRecovery
+from core.vlm_recovery import VLMRecoveryManager
 
 
 # ── Lazy imports for optional modules (may not be installed yet) ──────────
@@ -118,7 +118,7 @@ def on_frame_click(frame_image, evt: gr.SelectData):
 
 
 # ── Main processing function ──────────────────────────────────────────────
-def process_video(video_path: str, prompt: str, progress=gr.Progress()):
+def process_video(video_path: str, prompt: str, start_time: float = 0.0, end_time: float = 0.0, progress=gr.Progress()):
     """
     End-to-end pipeline:
       ingest → detect → lock target (VLM or click)
@@ -128,6 +128,8 @@ def process_video(video_path: str, prompt: str, progress=gr.Progress()):
     Args:
         video_path: Path to the uploaded MP4.
         prompt: User text description OR "__CLICK__x,y" for click-select.
+        start_time: Seconds to skip from the start of the video.
+        end_time: Seconds to stop processing at (0 = until the end).
 
     Returns:
         (output_video_path, stats_dict, log_text, confidence_plot_data)
@@ -210,18 +212,28 @@ def process_video(video_path: str, prompt: str, progress=gr.Progress()):
 
         log(f"✅ Target locked via VLM → tracker_id = {target_id}")
 
-    # ── 5. Capture reference identity ────────────────────────────────
-    # ReID embedding for future recovery
+    # ── 5. Capture reference identity & init recovery ────────────────
+    # ReID embedding for future recovery (used as fallback or for clicks)
     confidence = ConfidenceScorer()
-    recovery = ReIDRecovery()
-    recovery.set_embedding_fn(YOLODetectorTracker._compute_appearance_embedding)
+    reid_recovery = ReIDRecovery()
+    reid_recovery.set_embedding_fn(YOLODetectorTracker._compute_appearance_embedding)
+
+    vlm_recovery = None
+    if not prompt.startswith("__CLICK__"):
+        vlm_recovery = VLMRecoveryManager(
+            target_locker=_get_locker(),
+            original_prompt=prompt,
+            cooldown_frames=config.CONFIDENCE_RECOVERY_INTERVAL * 2,
+            max_retries=3
+        )
+        log("🔒 VLM Recovery Manager initialized (text prompt detected).")
 
     target_mask = tracked_frame0.tracker_id == target_id
     if np.any(target_mask):
         target_bbox = tracked_frame0.xyxy[target_mask][0]
         ref_embedding = dt.get_reid_embedding(first_frame, target_bbox)
         if ref_embedding is not None:
-            recovery.set_reference(ref_embedding, target_bbox)
+            reid_recovery.set_reference(ref_embedding, target_bbox)
             confidence.set_reference(reid_embedding=ref_embedding)
             log("🔒 ReID reference embedding captured.")
 
@@ -241,7 +253,7 @@ def process_video(video_path: str, prompt: str, progress=gr.Progress()):
     frame_times = []
     current_jersey = None
 
-    for idx, frame in frame_generator(video_path):
+    for idx, frame in frame_generator(video_path, start_time, end_time):
         frame_t0 = time.time()
 
         # --- Frame skip: interpolate on skipped frames ----------------
@@ -299,7 +311,7 @@ def process_video(video_path: str, prompt: str, progress=gr.Progress()):
                 )
 
                 # Update reference embedding with EMA
-                recovery.update_reference(
+                reid_recovery.update_reference(
                     frame, t_bbox,
                     blend_factor=config.REID_EMBEDDING_UPDATE_RATE,
                 )
@@ -312,13 +324,32 @@ def process_video(video_path: str, prompt: str, progress=gr.Progress()):
             current_embedding=current_embedding,
         )
 
-        # --- ReID recovery (if confidence low) -------------------------
+        # --- Target recovery (if confidence low) -----------------------
         if confidence.needs_recovery():
-            log(f"⚠️  Frame {idx}: Confidence low — attempting ReID recovery...")
-            new_id = recovery.attempt_recovery(frame, tracked, target_id)
+            log(f"⚠️  Frame {idx}: Confidence {frame_score.level.value} — attempting recovery...")
+            new_id = None
+            
+            # Try Florence-2 VLM recovery first if available
+            if vlm_recovery is not None:
+                new_id = vlm_recovery.attempt_recovery(
+                    frame=frame,
+                    yolo_detections=frame_detections,
+                    tracked_detections=tracked,
+                    current_frame_idx=idx
+                )
+            
+            # Fallback to ReID if VLM failed or unavailable (e.g. click mode)
+            if new_id is None:
+                log(f"🔄 Attempting ReID recovery fallback...")
+                new_id = reid_recovery.attempt_recovery(frame, tracked, target_id)
+                
             if new_id is not None:
-                log(f"🔄 Recovery: switching target_id {target_id} → {new_id}")
+                log(f"🔄 Recovery SUCCESS: switching target_id {target_id} → {new_id}")
                 target_id = new_id
+                confidence.reset_recovery_counter()
+                
+        if vlm_recovery:
+            vlm_recovery.tick()
 
         # --- Stats + visualization -------------------------------------
         stats.update(tracked, target_id)
@@ -868,6 +899,10 @@ def build_ui() -> gr.Blocks:
                     lines=3,
                     elem_id="prompt-input",
                 )
+                
+                with gr.Row():
+                    start_time_input = gr.Number(label="Start Time (s)", value=0.0, minimum=0.0)
+                    end_time_input = gr.Number(label="End Time (s)", value=0.0, minimum=0.0, info="0 = till the end")
 
                 process_btn = gr.Button(
                     "Process Video →",
@@ -963,9 +998,9 @@ def build_ui() -> gr.Blocks:
             outputs=[prompt_input],
         )
 
-        def _on_process(video_path, prompt):
+        def _on_process(video_path, prompt, start_t, end_t):
             output_video, stats, log_text, timeline = process_video(
-                video_path, prompt
+                video_path, prompt, start_t, end_t
             )
             conf_plot = None
             if timeline and timeline.get("frame_indices"):
@@ -977,7 +1012,7 @@ def build_ui() -> gr.Blocks:
 
         process_btn.click(
             fn=_on_process,
-            inputs=[video_input, prompt_input],
+            inputs=[video_input, prompt_input, start_time_input, end_time_input],
             outputs=[video_output, stats_output, log_output, confidence_plot],
         )
 
@@ -985,13 +1020,13 @@ def build_ui() -> gr.Blocks:
 
 
 def _make_confidence_plot(timeline: dict):
-    """Generate a flat-design matplotlib plot of confidence scores."""
+    """Generate a flat-design matplotlib plot of all confidence signals."""
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
 
-        fig, ax = plt.subplots(figsize=(8, 3.5), facecolor="#FFFFFF")
+        fig, ax = plt.subplots(figsize=(9, 4), facecolor="#FFFFFF")
         ax.set_facecolor("#FFFFFF")
 
         frames = timeline["frame_indices"]
@@ -999,46 +1034,77 @@ def _make_confidence_plot(timeline: dict):
         detection = timeline["detection_conf"]
         reid = timeline["reid_similarity"]
 
-        # Flat, bold lines — no transparency tricks
-        ax.plot(frames, composite, color="#3B82F6", linewidth=2.5,
-                label="Composite", solid_capstyle="round")
-        ax.plot(frames, detection, color="#10B981", linewidth=1.5,
-                label="Detection", alpha=0.7)
-        ax.plot(frames, reid, color="#F59E0B", linewidth=1.5,
-                label="ReID", alpha=0.7)
+        # New signals (graceful fallback for old timelines)
+        bbox_stab = timeline.get("bbox_stability", [])
+        track_age = timeline.get("track_age", [])
 
-        # Recovery threshold line
+        # ── Primary: smoothed composite (bold) ────────────────────
+        ax.plot(frames, composite, color="#3B82F6", linewidth=2.5,
+                label="Composite (smoothed)", solid_capstyle="round")
+
+        # ── Raw composite (faint) ─────────────────────────────────
+        raw = timeline.get("composite_raw", [])
+        if raw:
+            ax.plot(frames, raw, color="#93C5FD", linewidth=1.0,
+                    label="Composite (raw)", alpha=0.4)
+
+        # ── Sub-signals ───────────────────────────────────────────
+        ax.plot(frames, detection, color="#10B981", linewidth=1.2,
+                label="Detection", alpha=0.6)
+        ax.plot(frames, reid, color="#F59E0B", linewidth=1.2,
+                label="ReID", alpha=0.6)
+        if bbox_stab:
+            ax.plot(frames, bbox_stab, color="#8B5CF6", linewidth=1.0,
+                    label="Bbox Stability", alpha=0.5)
+        if track_age:
+            ax.plot(frames, track_age, color="#EC4899", linewidth=1.0,
+                    label="Track Age", alpha=0.5)
+
+        # ── Tier threshold bands ──────────────────────────────────
+        ax.axhspan(
+            config.CONFIDENCE_TIER_STABLE, 1.05,
+            alpha=0.04, color="#10B981", label="_nolegend_"
+        )
+        ax.axhspan(
+            config.CONFIDENCE_TIER_WARNING, config.CONFIDENCE_TIER_STABLE,
+            alpha=0.04, color="#F59E0B", label="_nolegend_"
+        )
+        ax.axhspan(
+            config.CONFIDENCE_TIER_CRITICAL, config.CONFIDENCE_TIER_WARNING,
+            alpha=0.04, color="#EF4444", label="_nolegend_"
+        )
+
+        # ── Recovery threshold line ───────────────────────────────
         ax.axhline(
             y=config.CONFIDENCE_RECOVERY_THRESHOLD,
             color="#EF4444", linestyle="--", linewidth=1.0,
             label="Recovery Threshold",
         )
 
-        # Highlight lost frames
+        # ── Lost-frame markers ────────────────────────────────────
         lost_frames = [
             f for f, v in zip(frames, timeline["target_visible"]) if not v
         ]
         if lost_frames:
             ax.scatter(
                 lost_frames, [0.02] * len(lost_frames),
-                color="#EF4444", s=12, marker="|",
+                color="#EF4444", s=14, marker="|",
                 label="Target Lost",
             )
 
         ax.set_xlabel("Frame", color="#6B7280", fontsize=9,
                        fontfamily="Outfit", fontweight="bold")
-        ax.set_ylabel("Confidence", color="#6B7280", fontsize=9,
+        ax.set_ylabel("Score", color="#6B7280", fontsize=9,
                        fontfamily="Outfit", fontweight="bold")
-        ax.set_title("Tracking Confidence", color="#111827",
+        ax.set_title("Tracking Confidence Engine", color="#111827",
                       fontsize=12, fontweight="bold", fontfamily="Outfit")
         ax.tick_params(colors="#9CA3AF", labelsize=8)
         ax.set_ylim(-0.05, 1.05)
         ax.legend(
-            loc="lower right", fontsize=7,
+            loc="lower right", fontsize=6, ncol=2,
             facecolor="#F3F4F6", edgecolor="#E5E7EB",
             labelcolor="#374151", framealpha=1.0,
         )
-        # Flat axes — no top/right spines
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         ax.spines["bottom"].set_color("#E5E7EB")

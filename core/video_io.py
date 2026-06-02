@@ -33,9 +33,14 @@ def extract_first_frame(video_path: str) -> np.ndarray:
     return frame
 
 
-def frame_generator(video_path: str):
+def frame_generator(video_path: str, start_time: float = 0.0, end_time: float = None):
     """
-    Yield frames one-by-one from a video file.
+    Yield frames one-by-one from a video file within the specified time range.
+
+    Args:
+        video_path: Path to the video file.
+        start_time: Seconds to skip from the beginning.
+        end_time: Seconds to stop processing at.
 
     Yields:
         (index, frame) tuples where frame is a BGR numpy array.
@@ -43,13 +48,32 @@ def frame_generator(video_path: str):
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise IOError(f"Cannot open video: {video_path}")
-    idx = 0
+    
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    if fps <= 0:
+        fps = 30.0 # fallback
+
+    # Efficiently seek to start time
+    if start_time > 0:
+        cap.set(cv2.CAP_PROP_POS_MSEC, int(start_time * 1000))
+        # The first frame read will now be close to start_time
+        idx = int(start_time * fps)
+    else:
+        idx = 0
+
+    end_frame = int(end_time * fps) if end_time is not None and end_time > 0 else float('inf')
+
     while True:
+        if idx > end_frame:
+            break
+            
         ret, frame = cap.read()
         if not ret:
             break
+            
         yield idx, frame
         idx += 1
+        
     cap.release()
 
 
